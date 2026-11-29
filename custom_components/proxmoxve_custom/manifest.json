@@ -17,7 +17,7 @@
     "aioproxmox"
   ],
   "requirements": [
-    "aioproxmox==0.1.7"
+    "aioproxmox==0.2.0"
   ],
   "version": "0.0.0"
 }
