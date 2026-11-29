@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Tests for how a refused or failed API read is reported."""
 
+from datetime import timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -15,7 +16,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.proxmoxve_custom import DOMAIN
 from custom_components.proxmoxve_custom.api import ProxmoxClient
 from custom_components.proxmoxve_custom.const import COORDINATORS, ProxmoxType
-from custom_components.proxmoxve_custom.coordinator import poll_api
+from custom_components.proxmoxve_custom.coordinator import (
+    ProxmoxTaskCoordinator,
+    poll_api,
+)
 
 from .const import USER_INPUT_OK
 from .fake_api import NODE, Answers, FakeProxmox, api_error, connection_refused
@@ -36,6 +40,67 @@ def _api(*answers: object) -> MagicMock:
     proxmox = MagicMock()
     proxmox.request = AsyncMock(side_effect=list(answers))
     return proxmox
+
+
+async def test_failed_tasks_use_configured_time_zone_once() -> None:
+    """Resolve the configured time zone once for all failed tasks."""
+    coordinator = object.__new__(ProxmoxTaskCoordinator)
+    coordinator.hass = MagicMock()
+    coordinator.hass.config.time_zone = "America/Sao_Paulo"
+    tasks = [
+        {
+            "type": "backup",
+            "status": "error",
+            "starttime": 1735689600,
+            "endtime": 1735689660,
+        },
+        {
+            "type": "restore",
+            "status": "error",
+            "starttime": 1735689720,
+            "endtime": 1735689780,
+        },
+    ]
+    coordinator.config_entry = MagicMock()
+    coordinator.proxmox = MagicMock()
+    coordinator.node_name = "pve1"
+    coordinator.resource_id = "pve1"
+
+    with (
+        patch(
+            "custom_components.proxmoxve_custom.coordinator.poll_api",
+            new_callable=AsyncMock,
+            return_value=tasks,
+        ),
+        patch(
+            "custom_components.proxmoxve_custom.coordinator.time.time",
+            return_value=1735689900,
+        ),
+        patch(
+            "custom_components.proxmoxve_custom.coordinator.dt_util.async_get_time_zone",
+            new_callable=AsyncMock,
+            return_value=timezone(timedelta(hours=-3)),
+        ) as get_time_zone,
+    ):
+        data = await coordinator._async_update_data()
+
+    get_time_zone.assert_awaited_once_with("America/Sao_Paulo")
+    assert data.failed_count == 2
+    assert data.recent_failures == [
+        {
+            "type": "restore",
+            "starttime": "2024-12-31 21:02:00",
+            "endtime": "2024-12-31 21:03:00",
+            "status": "error",
+        },
+        {
+            "type": "backup",
+            "starttime": "2024-12-31 21:00:00",
+            "endtime": "2024-12-31 21:01:00",
+            "status": "error",
+        },
+    ]
+    assert data.last_failure_time == "2024-12-31 21:03:00"
 
 
 @pytest.mark.parametrize(
