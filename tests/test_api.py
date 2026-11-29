@@ -343,7 +343,10 @@ async def test_client_logs_in_with_the_bare_token_name(hass: HomeAssistant) -> N
         await client.build_client()
 
     # A token is never logged in; `version` stands in for the login.
-    request.assert_awaited_once_with("GET", "version", None, None)
+    # What follows the path differs between library versions (0.2.0 adds a
+    # per-request timeout); the read itself is the point.
+    request.assert_awaited_once()
+    assert request.await_args.args[:2] == ("GET", "version")
     auth = client.get_api_client().auth
     assert auth.token_name == "homeassistant"
     assert auth.username == "homeassistant@pve"
