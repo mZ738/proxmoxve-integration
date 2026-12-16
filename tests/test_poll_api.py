@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.proxmoxve_custom import DOMAIN
 from custom_components.proxmoxve_custom.api import ProxmoxClient
@@ -326,7 +326,7 @@ async def test_a_refused_token_asks_for_credentials(hass: HomeAssistant) -> None
             "nodes/pve/apt/update",
             ProxmoxType.Update,
             "Update pve",
-            "['perm','/nodes/pve',['Sys.Modify']]",
+            "['perm','/nodes/pve',['Sys.Audit','Sys.Modify'],'any',1]",
         ),
         (
             "nodes/pve/qemu/101/status/current",

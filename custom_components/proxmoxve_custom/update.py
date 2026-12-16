@@ -13,11 +13,10 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
 )
 from homeassistant.const import CONF_HOST, CONF_PORT, EntityCategory
-from homeassistant.helpers.typing import UNDEFINED
 from packaging.version import InvalidVersion, Version
 
 from . import device_info
-from .const import CONF_NODES, COORDINATORS, RESOURCE_CALLBACKS, ProxmoxType
+from .const import CONF_NODES, COORDINATORS, RESOURCE_CALLBACKS, UNDEFINED, ProxmoxType
 from .discovery import selected
 from .entity import ProxmoxEntity, ProxmoxEntityDescription
 
@@ -189,10 +188,6 @@ async def async_setup_updates(
         node_coordinator = coordinators.get(f"{ProxmoxType.Node}_{node}")
         if coordinator is None or node_coordinator is None:
             continue
-        # Reading `apt/update` needs Sys.Modify. Without it the coordinator
-        # reports nothing (and raises a repair issue saying which permission
-        # is missing), and an update entity that can never know anything is
-        # worse than none.
         if coordinator.data is None or coordinator.data.total is UNDEFINED:
             continue
 
