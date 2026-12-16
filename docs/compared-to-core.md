@@ -4,7 +4,7 @@
 
 Home Assistant ships its own [Proxmox VE integration](https://www.home-assistant.io/integrations/proxmoxve/). This one grew out of it and has a domain of its own since 6.0, `proxmoxve_custom`, so the two can be set up side by side and the fair question is what you get for the extra install. The table is taken from the core integration's source as of **Home Assistant 2026.11** and from this integration's current release; the core integration is being worked on again, so check its documentation if the column looks out of date.
 
-Both talk to Proxmox through the [aioproxmox](https://github.com/CoMPaTech/aioproxmox) library, and Home Assistant keeps one copy of it for every integration. This one asks for 0.2.1, the version the core integration asks for since Home Assistant 2026.12.1, so the two share that copy and can be set up side by side; that is why this one needs 2026.12.1 or later. Up to 2026.11 the core integration uses another library.
+Both talk to Proxmox through the [aioproxmox](https://github.com/CoMPaTech/aioproxmox) library, and Home Assistant keeps one copy of it for every integration. This one asks for 0.2.1 or later and uses the copy Home Assistant brings along; the core integration asks for 0.2.1 since Home Assistant 2026.12.1, so the two share that copy and can be set up side by side. That is why this one needs 2026.12.1 or later. Up to 2026.11 the core integration uses another library.
 
 Everything the core integration reads or does is here as well, so switching does not take anything away; entity ids differ, so automations built on the core integration need pointing at the new ones.
 
