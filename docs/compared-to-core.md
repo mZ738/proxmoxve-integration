@@ -4,7 +4,7 @@
 
 Home Assistant ships its own [Proxmox VE integration](https://www.home-assistant.io/integrations/proxmoxve/). This one grew out of it and has a domain of its own since 6.0, `proxmoxve_custom`, so the two can be set up side by side and the fair question is what you get for the extra install. The table is taken from the core integration's source as of **Home Assistant 2026.11** and from this integration's current release; the core integration is being worked on again, so check its documentation if the column looks out of date.
 
-Both talk to Proxmox through the [aioproxmox](https://github.com/CoMPaTech/aioproxmox) library, and Home Assistant keeps one copy of it for every integration. This one asks for 0.2.0, which logs in again and moves to another node. The core integration in Home Assistant 2026.12 asks for exactly 0.1.5, and moves to 0.2.0 with the next release. On 2026.12, set up only one of the two: with both, each asks Home Assistant for its own version at start-up, and this one can end up on 0.1.5 without its fallback. Up to 2026.11 the core integration uses another library, and the two do not get in each other's way.
+Both talk to Proxmox through the [aioproxmox](https://github.com/CoMPaTech/aioproxmox) library, and Home Assistant keeps one copy of it for every integration. This one asks for 0.2.1, the version the core integration asks for since Home Assistant 2026.12.1, so the two share that copy and can be set up side by side; that is why this one needs 2026.12.1 or later. Up to 2026.11 the core integration uses another library.
 
 Everything the core integration reads or does is here as well, so switching does not take anything away; entity ids differ, so automations built on the core integration need pointing at the new ones.
 
@@ -50,8 +50,8 @@ Legend: ✅ available · ➖ not available · text where it differs.
 | Swap, IO delay, load average, version | ➖ | ✅ |
 | Last backup, backup status, backup duration | ✅ | ✅ |
 | Backup running (for automations that wait) | ➖ | ✅ |
-| Package updates as an `update` entity | ✅ (needs `Sys.Modify`) | ✅ (needs `Sys.Modify`) |
-| Pending package count as a sensor | ➖ | ✅ (needs `Sys.Modify`) |
+| Package updates as an `update` entity | ✅ (needs `Sys.Modify`) | ✅ (`Sys.Audit` or `Sys.Modify` with `pve-manager` 9.2.31+; older versions require `Sys.Modify`) |
+| Pending package count as a sensor | ➖ | ✅ (`Sys.Audit` or `Sys.Modify` with `pve-manager` 9.2.31+; older versions require `Sys.Modify`) |
 | Failed tasks of the last 24 h | ➖ | ✅ |
 | Replication, subscription, certificate expiry | ➖ | ✅ |
 | Hardware temperatures, fans, voltages, power | ➖ | ✅ via [PVE-mods](hardware-sensors.md) |

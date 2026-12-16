@@ -77,6 +77,7 @@ from .const import (
 )
 from .coordinator import (
     GUEST_AGENT_PRIVILEGES,
+    MAC_CONFLICT_WARNINGS,
     RESOURCES_CACHE,
     ProxmoxBackupCoordinator,
     ProxmoxBackupInfoCoordinator,
@@ -99,6 +100,7 @@ from .coordinator import (
     forget_untracked_guest_agents,
     read_node_list,
     shared_resources,
+    usable_mac_connections,
 )
 from .discovery import (
     discovered_resources,
@@ -132,8 +134,6 @@ from .storage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-
     from aioproxmox import ProxmoxVE
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import Event, HomeAssistant
@@ -257,16 +257,12 @@ async def _async_setup_node(  # noqa: PLR0917
     await coordinator_node.async_refresh()
     coordinators[f"{ProxmoxType.Node}_{node}"] = coordinator_node
 
-    # Reading `apt/update` needs Sys.Modify on the node - a management
-    # privilege a read-only setup deliberately does not hold. Where the
-    # credentials' privileges are known and lack it, or the option says no,
-    # there is no update coordinator at all: no entity that can never know
-    # anything, and no repair demanding a permission the person chose not
-    # to give.
     if not config_entry.options.get(CONF_UPDATES_ENABLE, True):
         LOGGER.debug("Node %s: package updates switched off in the options", node)
-    elif permissions is None or is_granted(
-        permissions, f"/nodes/{node}", ProxmoxPrivilege.SYS_MODIFY
+    elif (
+        permissions is None
+        or is_granted(permissions, f"/nodes/{node}", ProxmoxPrivilege.SYS_AUDIT)
+        or is_granted(permissions, f"/nodes/{node}", ProxmoxPrivilege.SYS_MODIFY)
     ):
         coordinator_updates = ProxmoxUpdateCoordinator(
             hass=hass,
@@ -279,7 +275,8 @@ async def _async_setup_node(  # noqa: PLR0917
         coordinators[f"{ProxmoxType.Update}_{node}"] = coordinator_updates
     else:
         LOGGER.debug(
-            "Node %s: credentials lack Sys.Modify, skipping package updates", node
+            "Node %s: credentials lack Sys.Audit or Sys.Modify, skipping package updates",
+            node,
         )
 
     coordinator_certificate = ProxmoxCertificateCoordinator(
@@ -627,7 +624,9 @@ def async_merge_shared_storages(
             config_entry.entry_id,
         )
         if device is not None:
-            dev_reg.async_remove_device(device.id)
+            dev_reg.async_update_device(
+                device.id, remove_config_entry_id=config_entry.entry_id
+            )
 
     LOGGER.info(
         "Shared storage is tracked once now: %s kept, %s merged away",
@@ -941,6 +940,16 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
                 listing,
             ):
                 return
+            elif (
+                coordinator_guest := coordinators.get(f"{api_category}_{resource_id}")
+            ) is not None and coordinator_guest.data is not None:
+                device_info(
+                    hass=hass,
+                    config_entry=config_entry,
+                    api_category=api_category,
+                    resource_id=resource_id,
+                    create=True,
+                )
 
             for add_entities in config_entry.runtime_data[RESOURCE_CALLBACKS]:
                 await add_entities(api_category, resource_id)
@@ -1005,6 +1014,21 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
             create=True,
         )
 
+    for api_category, resource_ids in (
+        (ProxmoxType.QEMU, tracked[CONF_QEMU]),
+        (ProxmoxType.LXC, tracked[CONF_LXC]),
+    ):
+        for resource_id in resource_ids:
+            coordinator_guest = coordinators.get(f"{api_category}_{resource_id}")
+            if coordinator_guest is not None and coordinator_guest.data is not None:
+                device_info(
+                    hass=hass,
+                    config_entry=config_entry,
+                    api_category=api_category,
+                    resource_id=resource_id,
+                    create=True,
+                )
+
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
     # Every coordinator got its schedule in the same second; spread them out
@@ -1026,6 +1050,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for feature in GUEST_AGENT_PRIVILEGES:
         ir.async_delete_issue(hass, DOMAIN, f"{entry.entry_id}_guest_agent_{feature}")
     forget_entry(hass, entry.entry_id)
+    hass.data.get(DOMAIN, {}).get(MAC_CONFLICT_WARNINGS, {}).pop(entry.entry_id, None)
     hass.data.get(DOMAIN, {}).get(RESOURCES_CACHE, {}).pop(entry.entry_id, None)
     return unload_ok
 
@@ -1036,51 +1061,6 @@ async def async_remove_config_entry_device(
     """Remove a config entry from a device."""
     # Home Assistant calls this to authorize manual removal, then removes the device.
     return True
-
-
-def usable_mac_connections(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    macs: Iterable[str],
-    identifier: str,
-) -> set[tuple[str, str]]:
-    """
-    Return the addresses this device may claim as its own.
-
-    Home Assistant gives a connection to one device per config entry, and
-    two nodes can report the same address: the listing names a port after
-    its permanent address, and a board that keeps that address in shared
-    flash hands out the same one twice. The node then overrides it in its
-    own configuration, while the listing still shows the original.
-
-    Claiming an address a sibling already has is refused, and the refusal
-    used to fail the whole entry at setup - reported upstream in #700 by
-    someone whose two nodes share an onboard Intel controller. The node
-    keeps everything else and simply goes without that connection.
-    """
-    dev_reg = dr.async_get(hass)
-    ours = (DOMAIN, identifier)
-    free: set[tuple[str, str]] = set()
-    for mac in macs:
-        connection = (dr.CONNECTION_NETWORK_MAC, mac)
-        # Scoped to this entry: a connection is unique within one, and
-        # another integration holding the same address is none of our
-        # business.
-        holder = dev_reg.async_get_device_by_connection(
-            connection, config_entry.entry_id
-        )
-        if holder is not None and ours not in holder.identifiers:
-            LOGGER.warning(
-                "The address %s is reported by more than one node and already "
-                "belongs to %s; leaving it off %s. Proxmox names a port after "
-                "its permanent address, which two boards can share",
-                mac,
-                holder.name or holder.id,
-                identifier,
-            )
-            continue
-        free.add(connection)
-    return free
 
 
 def device_info(
@@ -1118,6 +1098,10 @@ def device_info(
 
         name = f"{api_category.upper()} {vm_name} ({resource_id})"
         identifier = f"{config_entry.entry_id}_{api_category.upper()}_{resource_id}"
+        if coordinator_data is not None:
+            connections = usable_mac_connections(
+                hass, config_entry, coordinator_data.mac_addresses, identifier
+            )
         url = f"https://{host}:{port}/#v1:0:={api_category}/{resource_id}"
         via_device = (
             DOMAIN,
