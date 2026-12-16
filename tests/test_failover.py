@@ -10,11 +10,12 @@ import pytest
 from aioproxmox import ProxmoxVE
 from aioproxmox.exceptions import ProxmoxSSLError
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.proxmoxve_custom import _domain_of
 from custom_components.proxmoxve_custom.api import ProxmoxClient, post_api_command
 from custom_components.proxmoxve_custom.const import (
     CONF_CLUSTER_HOSTS,
@@ -652,3 +653,101 @@ async def test_the_ha_admin_credentials_follow_when_the_host_goes(
 
     assert status.last_update_success
     assert admin.host == LEARNED[0]
+
+
+FQDN_ENTRY = {CONF_HOST: "pve.example.com", CONF_VERIFY_SSL: True}
+
+
+@pytest.mark.parametrize(
+    ("host", "domain"),
+    [
+        ("pve.example.com", "example.com"),
+        ("PVE.Example.COM", "example.com"),
+        ("pve", None),
+        ("pve.", None),
+        ("192.0.2.10", None),
+        ("2001:db8::1", None),
+        ("[2001:db8::1]", None),
+    ],
+)
+def test_the_domain_comes_from_a_full_name_only(host: str, domain: str | None) -> None:
+    """Test an address or a short name gives no domain to try the nodes under."""
+    assert _domain_of(host) == domain
+
+
+@pytest.mark.parametrize(
+    ("data", "learned"),
+    [
+        (
+            FQDN_ENTRY,
+            ("pve.example.com", "192.0.2.10", "pve2.example.com", "192.0.2.11"),
+        ),
+        (
+            {CONF_HOST: "PVE.Example.com", CONF_VERIFY_SSL: True},
+            ("PVE.Example.com", "192.0.2.10", "pve2.example.com", "192.0.2.11"),
+        ),
+        (
+            {CONF_HOST: "pve.example.com", CONF_VERIFY_SSL: False},
+            ("pve.example.com", "192.0.2.10", "192.0.2.11"),
+        ),
+        (
+            {CONF_HOST: CONFIGURED, CONF_VERIFY_SSL: True},
+            (CONFIGURED, "192.0.2.10", "192.0.2.11"),
+        ),
+        (
+            {CONF_HOST: "pve", CONF_VERIFY_SSL: True},
+            ("pve", "192.0.2.10", "192.0.2.11"),
+        ),
+    ],
+)
+async def test_other_nodes_are_tried_by_name_where_certificates_are_checked(
+    hass: HomeAssistant,
+    fake_api: FakeProxmox,
+    current_entry: MockConfigEntry,
+    data: dict[str, Any],
+    learned: tuple[str, ...],
+) -> None:
+    """
+    Test a node is learned as `<node>.<domain>` before its address (#809).
+
+    Only where the configured host is a full name and the certificate is
+    checked: an address or a short name has no domain to borrow, and
+    without verification the address is enough. The local node is the
+    configured host, so it gets no name of its own.
+    """
+    hass.config_entries.async_update_entry(
+        current_entry, data={**current_entry.data, **data}
+    )
+
+    await hass.config_entries.async_setup(current_entry.entry_id)
+    await hass.async_block_till_done()
+
+    client: ProxmoxClient = current_entry.runtime_data[PROXMOX_CLIENT]
+    assert client.hosts == learned
+    assert current_entry.data[CONF_CLUSTER_HOSTS] == list(learned[1:])
+
+
+async def test_the_move_reaches_a_node_whose_certificate_names_it(
+    hass: HomeAssistant, fake_api: FakeProxmox, current_entry: MockConfigEntry
+) -> None:
+    """
+    Test the reported problem: with verification on, no node was ever moved to.
+
+    The certificates hold the nodes' names only, so every address is
+    refused before it answers and the whole cluster looked down while one
+    node rebooted.
+    """
+    hass.config_entries.async_update_entry(
+        current_entry, data={**current_entry.data, **FQDN_ENTRY}
+    )
+    fake_api.ssl_rejecting_hosts.update(("192.0.2.10", "192.0.2.11"))
+    await hass.config_entries.async_setup(current_entry.entry_id)
+    await hass.async_block_till_done()
+    client: ProxmoxClient = current_entry.runtime_data[PROXMOX_CLIENT]
+    node = current_entry.runtime_data[COORDINATORS][f"{ProxmoxType.Node}_{NODE}"]
+
+    fake_api.dead_hosts.add("pve.example.com")
+    await node.async_refresh()
+
+    assert node.last_update_success
+    assert client.host == "pve2.example.com"

@@ -43,7 +43,7 @@ Proxmox signs every node's certificate with the cluster's own CA, which no publi
 
 The CA Proxmox generates at install time carries no keyUsage extension, which Python's strict certificate checks (on by default since 3.13) refuse regardless of trust. The integration turns those profile checks off for its own connections; the chain and the hostname are still verified.
 
-With a fallback to another cluster node (see [Behaviour](behaviour.md)), that node's certificate has to be valid for the address it is reached on as well.
+With a fallback to another cluster node (see [Behaviour](behaviour.md)), that node's certificate has to be valid for the name or address it is reached on as well. Configure the host by its full name, and the other nodes are tried as `<node>.<your domain>` first.
 
 ## "Everything is 0" or a node that cannot be read
 

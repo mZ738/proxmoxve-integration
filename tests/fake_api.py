@@ -631,6 +631,9 @@ class FakeProxmox:
         # Hosts that take a request and never answer it: what is left of a
         # node that was switched off while the connection stood.
         self.silent_hosts: set[str] = set()
+        # Hosts whose certificate does not hold the name they are asked by:
+        # an ACME certificate names the node, never its address.
+        self.ssl_rejecting_hosts: set[str] = set()
         self.hosts_seen: list[str] = []
         # Raised on the next POST, for tests of a refused command.
         self.post_error: Exception | None = None
@@ -685,6 +688,8 @@ class FakeProxmox:
             raise connection_refused(host)
         if host in self.silent_hosts:
             raise TimeoutError
+        if host in self.ssl_rejecting_hosts:
+            raise ssl_rejection(host)
         self.calls.append((method, path, json_data, params))
         if method != "GET":
             if self.post_error is not None:
