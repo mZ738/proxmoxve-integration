@@ -437,6 +437,80 @@ async def test_a_login_that_meets_a_dead_host_moves_on(
     assert LEARNED[0] in logged_in[-1]
 
 
+@pytest.mark.parametrize("refusal", ["login_refusing_hosts", "login_failing_hosts"])
+async def test_a_fallback_that_turns_the_login_down_is_passed_over(
+    hass: HomeAssistant,
+    fake_api: FakeProxmox,
+    current_entry: MockConfigEntry,
+    refusal: str,
+) -> None:
+    """
+    Test the start goes on to the next node when a fallback refuses the login.
+
+    A `pam` password is set per node, so a fallback may turn down what the
+    configured host would take, and a node may answer 503 instead.
+    """
+    hass.config_entries.async_update_entry(
+        current_entry,
+        data={**current_entry.data, CONF_CLUSTER_HOSTS: list(LEARNED)},
+    )
+    fake_api.dead_hosts.add(CONFIGURED)
+    getattr(fake_api, refusal).add(LEARNED[0])
+
+    await hass.config_entries.async_setup(current_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert current_entry.state is ConfigEntryState.LOADED
+    client: ProxmoxClient = current_entry.runtime_data[PROXMOX_CLIENT]
+    assert client.host == LEARNED[1]
+    assert fake_api.logins[:3] == [CONFIGURED, *LEARNED]
+
+
+async def test_no_fallback_taking_the_login_leaves_the_start_retrying(
+    hass: HomeAssistant, fake_api: FakeProxmox, current_entry: MockConfigEntry
+) -> None:
+    """
+    Test fallbacks that all refuse the login do not ask for new credentials.
+
+    The form for them logs in on the configured host, which is away; asking
+    would end the retries over a question that cannot be answered yet.
+    """
+    hass.config_entries.async_update_entry(
+        current_entry,
+        data={**current_entry.data, CONF_CLUSTER_HOSTS: list(LEARNED)},
+    )
+    fake_api.dead_hosts.add(CONFIGURED)
+    fake_api.login_refusing_hosts.update(LEARNED)
+
+    await hass.config_entries.async_setup(current_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert current_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress()
+    # Each node once.
+    assert sorted(fake_api.logins) == sorted([CONFIGURED, *LEARNED])
+
+
+async def test_a_password_the_configured_host_refuses_asks_for_a_new_one(
+    hass: HomeAssistant, fake_api: FakeProxmox, current_entry: MockConfigEntry
+) -> None:
+    """Test a refusal by the configured host itself still asks, other nodes known."""
+    hass.config_entries.async_update_entry(
+        current_entry,
+        data={**current_entry.data, CONF_CLUSTER_HOSTS: list(LEARNED)},
+    )
+    fake_api.login_refusing_hosts.add(CONFIGURED)
+
+    await hass.config_entries.async_setup(current_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert current_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert [flow["context"]["source"] for flow in flows] == ["reauth"]
+    assert flows[0]["context"]["entry_id"] == current_entry.entry_id
+    assert fake_api.logins == [CONFIGURED]
+
+
 async def test_a_certificate_refused_at_the_login_is_reported(
     hass: HomeAssistant, fake_api: FakeProxmox
 ) -> None:
