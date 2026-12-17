@@ -3331,6 +3331,8 @@ def usable_mac_connections(
     config_entry: ConfigEntry,
     macs: Iterable[str],
     identifier: str,
+    *,
+    name: str | None = None,
 ) -> set[tuple[str, str]]:
     """
     Return the addresses this device may claim as its own.
@@ -3345,6 +3347,9 @@ def usable_mac_connections(
     used to fail the whole entry at setup - reported upstream in #700 by
     someone whose two nodes share an onboard Intel controller. The node
     keeps everything else and simply goes without that connection.
+
+    `name` is what the warning calls this device. At setup it does not
+    exist yet; later it is looked up, and the identifier is the last resort.
     """
     dev_reg = dr.async_get(hass)
     ours = (DOMAIN, identifier)
@@ -3368,12 +3373,16 @@ def usable_mac_connections(
             conflict = (mac, holder.id)
             current_conflicts.add(conflict)
             if conflict not in previous_conflicts:
+                if name is None and (
+                    device := dev_reg.async_get_device(identifiers={ours})
+                ):
+                    name = device.name_by_user or device.name
                 LOGGER.warning(
                     "The address %s is reported by more than one device and already "
                     "belongs to %s; leaving it off %s",
                     mac,
-                    holder.name or holder.id,
-                    identifier,
+                    holder.name_by_user or holder.name or holder.id,
+                    name or identifier,
                 )
             continue
         free.add(connection)

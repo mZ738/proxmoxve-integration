@@ -1141,7 +1141,11 @@ def device_info(
         identifier = f"{config_entry.entry_id}_{api_category.upper()}_{resource_id}"
         if coordinator_data is not None:
             connections = usable_mac_connections(
-                hass, config_entry, coordinator_data.mac_addresses, identifier
+                hass,
+                config_entry,
+                coordinator_data.mac_addresses,
+                identifier,
+                name=name,
             )
         url = f"https://{host}:{port}/#v1:0:={api_category}/{resource_id}"
         via_device = (
@@ -1186,7 +1190,11 @@ def device_info(
             model_processor = coordinator_data.model
             proxmox_version = f"Proxmox {coordinator_data.version}"
             connections = usable_mac_connections(
-                hass, config_entry, coordinator_data.mac_addresses, identifier
+                hass,
+                config_entry,
+                coordinator_data.mac_addresses,
+                identifier,
+                name=name,
             )
         url = f"https://{host}:{port}/#v1:0:=node/{node}"
         via_device = None
