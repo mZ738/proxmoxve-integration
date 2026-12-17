@@ -70,6 +70,31 @@ REQUEST_ERRORS: tuple[type[BaseException], ...] = (
 )
 
 
+async def _log_in_elsewhere(proxmox: ProxmoxVE, error: BaseException) -> None:
+    """
+    Log in on another node, the configured host having not answered.
+
+    Asking that host again would only wait out a second timeout, so the
+    move takes the failed login as its proof. A node that answers
+    `version` may still turn the login down: a `pam` password is set per
+    node, so it can be wrong there and right on the host that is down,
+    and a node can answer 503. Such a node is passed over like one that
+    does not answer, each node once. Where none takes the login, the
+    host's own error stands: the setup is retried and does not ask for
+    new credentials, whose form logs in on the host that is away.
+    """
+    tried = {proxmox.host}
+    while await proxmox.failover(verify_current=False) and proxmox.host not in tried:
+        tried.add(proxmox.host)
+        try:
+            await proxmox.auth.async_init()  # type: ignore[attr-defined]
+        except REQUEST_ERRORS as refused:
+            LOGGER.debug("Fallback host %s cannot be used: %s", proxmox.host, refused)
+            continue
+        return
+    raise error
+
+
 class CABundleError(Exception):
     """The CA bundle named in the configuration could not be loaded."""
 
@@ -281,18 +306,12 @@ class ProxmoxClient:
                 # Not a host that is gone, and the node next to it is no
                 # answer to it. `request` draws the same line for a token.
                 raise
-            except CONNECTION_ERRORS:
+            except CONNECTION_ERRORS as error:
                 # The login goes straight out, with no failover of its
-                # own. A node that answers `version` is one to log in to;
-                # that the credentials are then refused is the login's
-                # answer, and the same answer on every node. With no
-                # fallback known there is nothing to try, and asking the
-                # host again would only wait out a second timeout.
-                if len(proxmox.hosts) < 2 or not await proxmox.failover(
-                    verify_current=False
-                ):
+                # own. With no fallback known there is nothing to try.
+                if len(proxmox.hosts) < 2:
                     raise
-                await proxmox.auth.async_init()  # type: ignore[attr-defined]
+                await _log_in_elsewhere(proxmox, error)
 
         self._proxmox = proxmox
 

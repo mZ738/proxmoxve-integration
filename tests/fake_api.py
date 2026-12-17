@@ -23,7 +23,7 @@ import copy
 import ssl
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -38,7 +38,7 @@ from aioproxmox.exceptions import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from aioproxmox import ProxmoxVE
+    from aioproxmox import ProxmoxHTTPAuth, ProxmoxVE
 
 NODE = "pve"
 
@@ -634,7 +634,13 @@ class FakeProxmox:
         # Hosts whose certificate does not hold the name they are asked by:
         # an ACME certificate names the node, never its address.
         self.ssl_rejecting_hosts: set[str] = set()
+        # Hosts that are there but turn the password down (401), or fail the
+        # login with another status (503): a `pam` password is set per node.
+        self.login_refusing_hosts: set[str] = set()
+        self.login_failing_hosts: set[str] = set()
         self.hosts_seen: list[str] = []
+        # The hosts a password login was sent to, in order.
+        self.logins: list[str] = []
         # Raised on the next POST, for tests of a refused command.
         self.post_error: Exception | None = None
 
@@ -705,13 +711,36 @@ class FakeProxmox:
             raise answer
         return copy.deepcopy(answer)
 
+    async def login(self, auth: ProxmoxHTTPAuth, **_kwargs: Any) -> None:
+        """
+        Log in on the host the login is pointed at, or fail there.
+
+        A host that is down fails the login as it fails any request, and a
+        host can turn the password down or answer with an error of its own.
+        """
+        host = _host_of(auth.base_url)
+        self.logins.append(host)
+        if host in self.dead_hosts:
+            raise connection_refused(host)
+        if host in self.silent_hosts:
+            raise TimeoutError
+        if host in self.ssl_rejecting_hosts:
+            raise ssl_rejection(host)
+        if host in self.login_refusing_hosts:
+            msg = (
+                f"Couldn't authenticate user to {auth.base_url}/access/ticket: Code 401"
+            )
+            raise ProxmoxAuthError(msg)
+        if host in self.login_failing_hosts:
+            raise ProxmoxAPIError(503, "Service Unavailable", "access/ticket")
+
     def paths(self, method: str = "GET") -> list[str]:
         """Return the paths requested with `method`, in order."""
         return [path for called, path, _, _ in self.calls if called == method]
 
     @contextmanager
     def patched(self) -> Iterator[FakeProxmox]:
-        """Route every request here, and skip the login round-trip."""
+        """Route every request here, the password login included."""
         with (
             patch(
                 "aioproxmox.ProxmoxVE._request_once",
@@ -720,7 +749,8 @@ class FakeProxmox:
             ),
             patch(
                 "aioproxmox.ProxmoxHTTPAuth._get_new_tokens",
-                new=AsyncMock(return_value=None),
+                autospec=True,
+                side_effect=self.login,
             ),
         ):
             yield self
