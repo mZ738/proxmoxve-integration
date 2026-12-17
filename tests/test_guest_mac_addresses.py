@@ -430,3 +430,10 @@ async def test_duplicate_guest_mac_warning_is_logged_once_per_conflict(
         await current_entry.runtime_data[COORDINATORS]["lxc_100"].async_refresh()
         await hass.async_block_till_done()
         assert len(_conflict_warnings()) == 2
+
+        # Both devices by name, at setup and on a refresh alike.
+        for record in _conflict_warnings():
+            message = record.getMessage()
+            assert "QEMU" in message
+            assert "LXC" in message
+            assert current_entry.entry_id not in message
